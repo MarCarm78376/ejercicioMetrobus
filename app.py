@@ -11,6 +11,9 @@ lineas = sorted(metro["linea"].dropna().unique())
 anios = sorted(metro["anio"].unique())              # lista de enteros limpios, ej. [2024, 2025, 2026]
 anio_inicial = 2025 if 2025 in anios else anios[-1]
 
+col_estacion = "estacion" if "estacion" in metro.columns else "dia_semana"
+etiqueta_item = "estación" if col_estacion == "estacion" else "día de la semana"
+
 app = Dash(__name__)
 server = app.server
 
@@ -18,7 +21,16 @@ app.layout = html.Div([
     html.Div(html.H2("Afluencia del Metrobús de la CDMX"), className="encabezado"),
     html.Div([
         html.Div([
-            html.Label("Elige un año (para el total)"),
+            html.Label("Elige una línea"),
+            dcc.Dropdown(
+                options=lineas,
+                value=lineas[0] if lineas else None,
+                clearable=False,
+                id="menu_linea",
+            ),
+
+            html.Br(),
+            html.Label("Elige un año"),
             dcc.RadioItems(
                 options=[{"label": str(a), "value": int(a)} for a in anios],
                 value=int(anio_inicial),
@@ -27,18 +39,16 @@ app.layout = html.Div([
             ),
 
             html.Br(),
-            html.Label("Selecciona las líneas a comparar"),
+            html.Label(f"Filtra por {etiqueta_item}"),
             dcc.Checklist(
-                options=lineas,
-                value=[lineas[0]] if lineas else [], # Inicia con la primera línea marcada
-                inline=True,
-                id="check_lineas"
+                id="check_estaciones",
+                value=[],
             ),
 
             html.Hr(),
             html.H3(id="total"),
         ], className="tarjeta"),
-        
+
         html.Div([
             html.Div(dcc.Graph(id="grafica_anio"), className="tarjeta"),
         ], className="fila"),
@@ -47,42 +57,48 @@ app.layout = html.Div([
 
 
 @app.callback(
+    Output("check_estaciones", "options"),
+    Output("check_estaciones", "value"),
+    Input("menu_linea", "value"),
+)
+def actualizar_estaciones(linea):
+    if not linea:
+        return [], []
+    opciones = sorted(metro[metro["linea"] == linea][col_estacion].dropna().unique())
+    return opciones, opciones
+
+
+@app.callback(
     Output("grafica_anio", "figure"),
     Output("total", "children"),
+    Input("menu_linea", "value"),
     Input("radio_anio", "value"),
-    Input("check_lineas", "value"),
+    Input("check_estaciones", "value"),
 )
-def actualizar(anio_seleccionado, lineas_seleccionadas):
+def actualizar(linea, anio_seleccionado, seleccion):
     anio_elegido = int(anio_seleccionado) if anio_seleccionado is not None else int(anio_inicial)
 
-    # Filtrar solo las líneas marcadas en los checkboxes
-    if lineas_seleccionadas:
-        datos_filtrados = metro[metro["linea"].isin(lineas_seleccionadas)]
+    datos_linea = metro[metro["linea"] == linea]
+    if seleccion:
+        datos_linea = datos_linea[datos_linea[col_estacion].isin(seleccion)]
     else:
-        datos_filtrados = metro.iloc[0:0]
+        datos_linea = datos_linea.iloc[0:0]
 
-    # Agrupar por año Y por línea para tener series separadas
-    por_anio = datos_filtrados.groupby(["anio", "linea"], as_index=False)["afluencia"].sum()
-
-    # Gráfica de líneas con color diferenciado por 'linea'
+    por_anio = datos_linea.groupby("anio", as_index=False)["afluencia"].sum()
     fig = px.line(
         por_anio,
         x="anio",
         y="afluencia",
-        color="linea",
         markers=True,
-        title="Comparativa de afluencia por año y línea",
-        labels={"anio": "Año", "afluencia": "Afluencia", "linea": "Línea"}
+        title=f"Afluencia por año: {linea}",
+        labels={"anio": "Año", "afluencia": "Afluencia"},
     )
-    
-    # Asegurar que el eje X muestre años enteros (sin decimales como 2024.5)
     fig.update_xaxes(dtick=1)
 
-    # Calcular el total del año seleccionado considerando todas las líneas marcadas
-    datos_anio = datos_filtrados[datos_filtrados["anio"] == anio_elegido]
+    datos_anio = datos_linea[datos_linea["anio"] == anio_elegido]
     total_num = int(datos_anio["afluencia"].sum())
-    total = f"Afluencia total ({anio_elegido}) de líneas seleccionadas: {total_num:,} personas"
-    
+    total = f"Afluencia total ({anio_elegido}): {total_num:,} personas"
+
     return fig, total
 
 
